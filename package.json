@@ -1,0 +1,13 @@
+{
+  "name": "penilaian-5s-him",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Web Penilaian & Audit 5S PT. Handal Indonesia Motor Purwakarta (Vercel Frontend + Google Apps Script Backend)",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "check": "node -e \"import('fs').then(fs=>import('vm').then(vm=>{new vm.Script(fs.readFileSync('public/js/app.js','utf8'));console.log('Syntax OK')}))\""
+  }
+}

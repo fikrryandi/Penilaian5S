@@ -1,0 +1,17 @@
+# Vercel
+.vercel
+
+# Environment files
+.env
+.env.local
+.env.*.local
+
+# Dependencies & OS artifacts
+node_modules
+.DS_Store
+Thumbs.db
+*.log
+
+# Local archive & documentation images (not needed for Vercel deploy)
+Blogger/
+dokumentasi_gambar/

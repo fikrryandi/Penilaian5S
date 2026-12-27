@@ -1,0 +1,17 @@
+{
+  "name": "Penilaian 5S - PT. Handal Indonesia Motor",
+  "short_name": "Penilaian 5S",
+  "description": "Sistem Manajemen Audit & Penilaian 5S PT. Handal Indonesia Motor Purwakarta",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0B2559",
+  "theme_color": "#0B2559",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
