@@ -1072,6 +1072,7 @@
         area: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>',
         users: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>',
         clipboard: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M9 12h6"/><path d="M9 16h6"/></svg>',
+        clipboardCheck: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M9 14l2 2 4-4"/></svg>',
         checkCircle: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>',
         clock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>',
         award: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="7"/><polyline points="8.21 13.89 7 23 12 20 17 23 15.79 13.88"/></svg>',
@@ -1192,6 +1193,7 @@
         amber: ['#FCD34D', '#D97706'],
         cyan: ['#67E8F9', '#06B6D4'],
         red: ['#FCA5A5', '#DC2626'],
+        teal: ['#2DD4BF', '#0D9488'],
         indigo: ['#A5B4FC', '#4F46E5']
       };
 
@@ -2135,6 +2137,14 @@
         var d = APP.pageData.saDash;
         var k = d.kpis;
 
+        var hasComplianceDue = Number(k.auditComplianceDueCount || 0) > 0 && k.auditComplianceRate !== null && k.auditComplianceRate !== undefined;
+        var complianceValueHtml = hasComplianceDue
+          ? '<span style="color:#0F766E;">' + fmtNum(k.auditComplianceRate, 1) + '%</span>'
+          : '<span style="color:#0F766E;">--</span>';
+        var complianceSubHtml = hasComplianceDue
+          ? 'Persentase audit yang selesai tepat waktu'
+          : 'Belum ada data audit jatuh tempo';
+
         var kpiHtml = '<div class="kpi-grid">' +
           renderWaveKpiCard('purple', 'Total Area', k.totalAreas, 'Area kerja terdaftar', UI_ICONS.area, UI_ICONS.area) +
           renderWaveKpiCard('green', 'Total Penilai', k.totalAuditors, 'Auditor aktif', UI_ICONS.checkCircle, UI_ICONS.users) +
@@ -2143,6 +2153,7 @@
           renderWaveKpiCard('amber', 'Menunggu Verifikasi', k.waitingVerification, '<a href="javascript:void(0)" onclick="navigateTo(\'verification\')" style="color:#1D4ED8;font-weight:700;text-decoration:underline;">Tinjau sekarang →</a>', UI_ICONS.exclamation, UI_ICONS.hourglass) +
           renderWaveKpiCard('cyan', 'Rata-rata Nilai 5S', fmtNum(k.avgScore, 2), 'Skala 0 – 100', UI_ICONS.star, UI_ICONS.trendUp) +
           renderWaveKpiCard('red', 'Area Perlu Improvement', '<span style="color:#DC2626;">' + k.areasNeedImprovement + '</span>', 'Nilai di bawah ' + k.improvementThreshold, UI_ICONS.alert, UI_ICONS.alert) +
+          renderWaveKpiCard('teal', 'Kepatuhan Audit', complianceValueHtml, complianceSubHtml, UI_ICONS.clipboardCheck, UI_ICONS.clipboardCheck) +
           '</div>';
 
         var topHtml = '<div id="dashTopAreasHost">' + renderAreaRankingSection('topAreas') + '</div>';
