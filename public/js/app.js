@@ -96,7 +96,7 @@
         if (!APP.token) return;
         try {
           var slimData = {};
-          var keys = ['saDash', 'auditorDash', 'assessments', 'scheduledPeriods', 'schedules', 'scheduleAuditors', 'forms', 'docRules', 'areas', 'users', 'reports', 'reportsFilterKey', 'logs', 'logTypes', 'sysSettings', 'gradeSettings', 'auditorHistory'];
+          var keys = ['saDash', 'dhDash', 'auditorDash', 'assessments', 'scheduledPeriods', 'schedules', 'scheduleAuditors', 'forms', 'docRules', 'areas', 'users', 'reports', 'reportsFilterKey', 'logs', 'logTypes', 'sysSettings', 'gradeSettings', 'auditorHistory'];
           for (var i = 0; i < keys.length; i++) {
             if (APP.pageData[keys[i]] !== undefined) slimData[keys[i]] = APP.pageData[keys[i]];
           }
@@ -215,6 +215,24 @@
               });
             });
           }
+        } else if (APP.user.Role === 'Dept Head') {
+          if (!isPageCacheFresh('assessments')) {
+            queue.push(function () {
+              return runGas('getAssessmentsList', APP.token, {}).then(function (r) {
+                APP.pageData.assessments = r.assessments || [];
+                if (r.scheduledPeriods) APP.pageData.scheduledPeriods = r.scheduledPeriods;
+                markPageCacheFresh('assessments');
+              });
+            });
+          }
+          if (!isPageCacheFresh('schedules')) {
+            queue.push(function () {
+              return runGas('getSchedules', APP.token, {}).then(function (r) {
+                APP.pageData.schedules = r.schedules || [];
+                markPageCacheFresh('schedules');
+              });
+            });
+          }
         } else {
           if (!isPageCacheFresh('auditorHistory')) {
             queue.push(function () {
@@ -284,7 +302,7 @@
 
       var LIVE_READ_ACTIONS = {
         getPublicConfig: 1, getSessionUser: 1, getBootstrapData: 1, getSyncPulse: 1,
-        getSuperAdminDashboard: 1, getAuditorDashboard: 1, getAssessmentsList: 1,
+        getSuperAdminDashboard: 1, getDeptHeadDashboard: 1, getAuditorDashboard: 1, getAssessmentsList: 1,
         getAssessmentDetail: 1, getEvidenceImages: 1, getSchedules: 1, getForms: 1,
         getFormDetail: 1, getDocumentationSettings: 1, getAreas: 1,
         getUsers: 1, getAuditorHistory: 1, getReportsData: 1, getActivityLogs: 1,
@@ -717,15 +735,19 @@
           renderNotifications();
           var devFt = document.getElementById('appDeveloperFooter');
           if (devFt) devFt.textContent = 'Developer by ' + ((APP.settings && APP.settings.DEVELOPER_NAME) || 'GA-EHS Purwakarta');
-          if (APP.user.Role === 'Super Admin') renderSidebarMenu();
+          if (usesDesktopSidebar()) renderSidebarMenu();
           else renderAuditorBottomNav();
 
           var p = APP.currentPage;
           var prom = null;
           if (p === 'dashboard') {
-            prom = APP.user.Role === 'Super Admin'
-              ? runGas('getSuperAdminDashboard', APP.token, SA_DASH_FILTERS).then(function (r) { APP.pageData.saDash = r; markPageCacheFresh('saDash'); renderSuperAdminDashboard(); })
-              : runGas('getAuditorDashboard', APP.token).then(function (r) { APP.pageData.auditorDash = r; markPageCacheFresh('auditorDash'); renderAuditorDashboard(); });
+            if (isSuperAdmin()) {
+              prom = runGas('getSuperAdminDashboard', APP.token, SA_DASH_FILTERS).then(function (r) { APP.pageData.saDash = r; markPageCacheFresh('saDash'); renderSuperAdminDashboard(); });
+            } else if (isDeptHead()) {
+              prom = runGas('getDeptHeadDashboard', APP.token, SA_DASH_FILTERS).then(function (r) { APP.pageData.dhDash = r; APP.pageData.saDash = r; markPageCacheFresh('dhDash'); renderDeptHeadDashboard(); });
+            } else {
+              prom = runGas('getAuditorDashboard', APP.token).then(function (r) { APP.pageData.auditorDash = r; markPageCacheFresh('auditorDash'); renderAuditorDashboard(); });
+            }
           } else if (p === 'tasks') {
             prom = runGas('getAuditorDashboard', APP.token).then(function (r) { APP.pageData.auditorDash = r; markPageCacheFresh('auditorDash'); renderAuditorTasksPage(); });
           } else if (p === 'history') {
@@ -965,12 +987,36 @@
         logout: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>'
       };
 
+      function isSuperAdmin() {
+        return !!(APP.user && APP.user.Role === 'Super Admin');
+      }
+
+      function isDeptHead() {
+        return !!(APP.user && APP.user.Role === 'Dept Head');
+      }
+
+      function isVerifier() {
+        return isSuperAdmin() || isDeptHead();
+      }
+
+      function usesDesktopSidebar() {
+        return isSuperAdmin() || isDeptHead();
+      }
+
       function isPrimarySuperAdmin() {
         return !!(APP.user && APP.user.Role === 'Super Admin' && APP.user.Is_Primary_Super_Admin === true);
       }
 
+      function getUnreadNotifCount() {
+        return (APP.notifications || []).filter(function (n) { return !n.isRead; }).length;
+      }
+
+      function getPendingVerifyCount() {
+        return (APP.notifications || []).filter(function (n) { return !n.isRead && n.type === 'verification'; }).length;
+      }
+
       function getMenuDefinition() {
-        if (APP.user && APP.user.Role === 'Super Admin') {
+        if (isSuperAdmin()) {
           var adminMenu = [
             { section: 'Utama' },
             { id: 'dashboard', label: 'Dashboard', icon: 'dashboard' },
@@ -986,7 +1032,7 @@
             { section: 'Operasional Audit' },
             { id: 'schedules', label: 'Jadwal Penilaian', icon: 'schedule' },
             { id: 'results', label: 'Hasil Penilaian', icon: 'results' },
-            { id: 'verification', label: 'Verifikasi Penilaian', icon: 'verify', badge: APP.notifications.length },
+            { id: 'verification', label: 'Verifikasi Penilaian', icon: 'verify', badge: getPendingVerifyCount() },
             { id: 'reports', label: 'Laporan dan Rekap', icon: 'reports' },
             { section: 'Sistem & Akun' },
             { id: 'activity-log', label: 'Activity Log', icon: 'log' },
@@ -995,10 +1041,24 @@
           );
           return adminMenu;
         }
+        if (isDeptHead()) {
+          return [
+            { section: 'Utama' },
+            { id: 'dashboard', label: 'Dashboard', icon: 'dashboard' },
+            { section: 'Operasional Audit' },
+            { id: 'schedules', label: 'Jadwal Penilaian', icon: 'schedule' },
+            { id: 'results', label: 'Hasil Penilaian', icon: 'results' },
+            { id: 'verification', label: 'Verifikasi Penilaian', icon: 'verify', badge: getPendingVerifyCount() },
+            { id: 'reports', label: 'Laporan dan Rekap', icon: 'reports' },
+            { section: 'Sistem & Akun' },
+            { id: 'activity-log', label: 'Activity Log', icon: 'log' },
+            { id: 'profile', label: 'Profil Akun', icon: 'profile' }
+          ];
+        }
         return [
           { section: 'Menu Penilai' },
           { id: 'dashboard', label: 'Dashboard', icon: 'dashboard' },
-          { id: 'tasks', label: 'Tugas Penilaian', icon: 'schedule', badge: APP.notifications.length },
+          { id: 'tasks', label: 'Tugas Penilaian', icon: 'schedule', badge: getUnreadNotifCount() },
           { id: 'assessment-wizard', label: 'Form Penilaian 5S', icon: 'forms' },
           { id: 'history', label: 'Riwayat Penilaian', icon: 'results' },
           { section: 'Akun' },
@@ -1175,11 +1235,13 @@
       }
 
       function renderShellChrome() {
-        var isAdmin = APP.user.Role === 'Super Admin';
+        var useSidebar = usesDesktopSidebar();
         var shell = document.getElementById('appShell');
-        shell.classList.toggle('role-auditor', !isAdmin);
+        shell.classList.toggle('role-auditor', !useSidebar);
 
-        var displayRole = isPrimarySuperAdmin() ? 'Super Admin Utama' : APP.user.Role;
+        var displayRole = isPrimarySuperAdmin()
+          ? 'Super Admin Utama'
+          : (isDeptHead() && APP.user.Department_Name ? ('Dept Head • ' + APP.user.Department_Name) : APP.user.Role);
         document.getElementById('sidebarAppTitle').textContent = APP.settings.APP_TITLE || '5S Audit System';
         document.getElementById('sidebarCompanyName').textContent = APP.settings.COMPANY_NAME || '';
         document.getElementById('sidebarRoleLabel').textContent = displayRole;
@@ -1199,8 +1261,10 @@
           document.getElementById('auditorBrandMark').innerHTML = '<img src="' + esc(APP.settings.COMPANY_LOGO_URL) + '" style="width:100%;height:100%;object-fit:contain;border-radius:8px;background:#fff;padding:2px;">';
         }
 
-        if (isAdmin) {
+        if (useSidebar) {
           renderSidebarMenu();
+          var bn = document.getElementById('auditorBottomNav');
+          if (bn) bn.innerHTML = '';
         } else {
           renderAuditorBottomNav();
         }
@@ -1215,11 +1279,11 @@
       function renderAuditorBottomNav() {
         var nav = document.getElementById('auditorBottomNav');
         if (!nav) return;
-        if (!APP.user || APP.user.Role === 'Super Admin') {
+        if (!APP.user || usesDesktopSidebar()) {
           nav.innerHTML = '';
           return;
         }
-        var taskBadge = (APP.notifications || []).length;
+        var taskBadge = getUnreadNotifCount();
         var items = [
           { id: 'dashboard', label: 'Beranda', icon: UI_ICONS.home },
           { id: 'tasks', label: 'Tugas', icon: UI_ICONS.clipboard, badge: taskBadge },
@@ -1253,35 +1317,64 @@
       }
 
       function renderNotifications() {
-        var count = (APP.notifications || []).length;
+        var list = APP.notifications || [];
+        var unreadCount = getUnreadNotifCount();
         var badge = document.getElementById('notifBadge');
-        document.getElementById('notifCountText').textContent = count;
-        if (count > 0) {
-          badge.textContent = count > 99 ? '99+' : count;
+        document.getElementById('notifCountText').textContent = unreadCount;
+        var markAllBtn = document.getElementById('markAllNotifBtn');
+        if (markAllBtn) markAllBtn.classList.toggle('hidden', unreadCount === 0);
+
+        if (unreadCount > 0) {
+          badge.textContent = unreadCount > 99 ? '99+' : unreadCount;
           badge.classList.remove('hidden');
         } else {
           badge.classList.add('hidden');
         }
         var listEl = document.getElementById('notifList');
-        if (count === 0) {
+        if (list.length === 0) {
           listEl.innerHTML = '<div style="padding:18px;text-align:center;color:var(--gray-500);font-size:12.5px;">Tidak ada notifikasi baru.</div>';
           return;
         }
-        listEl.innerHTML = APP.notifications.map(function (n) {
-          return '<button type="button" class="dropdown-item" onclick="handleNotifClick(\'' + esc(n.targetPage) + '\',\'' + esc(n.assessmentId) + '\')">' +
-            '<div style="font-weight:600;font-size:12.5px;color:var(--navy-900);">' + esc(n.title) + '</div>' +
+        listEl.innerHTML = list.map(function (n) {
+          var cls = n.isRead ? 'dropdown-item notif-item-read' : 'dropdown-item notif-item-unread';
+          var stTxt = n.isRead ? 'Dibaca' : '<span style="color:#2563EB;font-weight:700;">● Baru</span>';
+          return '<button type="button" class="' + cls + '" onclick="handleNotifClick(\'' + esc(n.id) + '\',\'' + esc(n.targetPage) + '\',\'' + esc(n.assessmentId) + '\')">' +
+            '<div style="font-weight:700;font-size:12.5px;color:var(--navy-900);">' + esc(n.title) + '</div>' +
             '<div style="font-size:11.5px;color:var(--gray-500);margin-top:2px;">' + esc(n.subtitle) + '</div>' +
+            '<div class="notif-time-meta"><span>' + esc(n.createdAt ? fmtDateTime(n.createdAt) : 'Baru saja') + '</span><span>' + stTxt + '</span></div>' +
             '</button>';
         }).join('');
       }
 
-      function handleNotifClick(page, assessmentId) {
+      function handleNotifClick(notifId, page, assessmentId) {
         closeAllDropdowns();
+        var target = (APP.notifications || []).filter(function (n) { return String(n.id) === String(notifId); })[0];
+        if (target && !target.isRead) {
+          target.isRead = true;
+          renderNotifications();
+          if (usesDesktopSidebar()) renderSidebarMenu();
+          else renderAuditorBottomNav();
+          if (target.persisted) {
+            runGas('markNotificationRead', APP.token, notifId).catch(function () { });
+          }
+        }
         if (page === 'assessment-wizard' && assessmentId) {
           startWizard(assessmentId);
+        } else if (page === 'history' && assessmentId && !usesDesktopSidebar()) {
+          navigateTo('history');
+          setTimeout(function () { openAssessmentDetailModal(assessmentId, false); }, 180);
         } else {
-          navigateTo(page, { focusAssessmentId: assessmentId });
+          navigateTo(page || 'dashboard', { focusAssessmentId: assessmentId });
         }
+      }
+
+      function markAllNotifsReadNow(e) {
+        if (e) e.stopPropagation();
+        (APP.notifications || []).forEach(function (n) { n.isRead = true; });
+        renderNotifications();
+        if (usesDesktopSidebar()) renderSidebarMenu();
+        else renderAuditorBottomNav();
+        runGas('markAllNotificationsRead', APP.token).catch(function () { });
       }
 
       function toggleNotifDropdown(e) {
@@ -1347,20 +1440,29 @@
           showToast('Akses ditolak: menu Manajemen Penilai hanya untuk Super Admin Utama.', 'warning');
           page = 'dashboard';
         }
+        if (isDeptHead() && ['forms', 'doc-settings', 'areas', 'users', 'settings', 'tasks', 'assessment-wizard', 'history'].indexOf(page) !== -1) {
+          showToast('Akses ditolak: menu tersebut tidak tersedia untuk role Dept Head.', 'warning');
+          page = 'dashboard';
+        }
+        if (!isVerifier() && ['forms', 'doc-settings', 'areas', 'users', 'schedules', 'results', 'verification', 'reports', 'activity-log', 'settings'].indexOf(page) !== -1) {
+          showToast('Akses ditolak: Anda tidak memiliki izin membuka halaman ini.', 'warning');
+          page = 'dashboard';
+        }
         APP.currentPage = page;
         toggleMobileSidebar(false);
         var mainArea = document.querySelector('.main-area');
         if (mainArea) mainArea.scrollTop = 0;
         var meta = PAGE_META[page] || ['5S Audit', ''];
         document.getElementById('topbarTitle').textContent = meta[0];
-        if (APP.user && APP.user.Role === 'Super Admin') {
+        if (usesDesktopSidebar()) {
           renderSidebarMenu();
         } else {
           renderAuditorBottomNav();
         }
 
         if (page === 'dashboard') {
-          if (APP.user.Role === 'Super Admin') loadSuperAdminDashboard();
+          if (isSuperAdmin()) loadSuperAdminDashboard();
+          else if (isDeptHead()) loadDeptHeadDashboard();
           else loadAuditorDashboard();
         } else if (page === 'forms') loadFormsPage();
         else if (page === 'doc-settings') loadDocSettingsPage();
@@ -2077,6 +2179,100 @@
           '<div class="grid-2">' +
           renderFancyCard('Ranking Area Nilai Terendah', UI_ICONS.alert, botHtml, 'red') +
           renderFancyCard('Aktivitas Terbaru', UI_ICONS.clock, actHtml, 'amber', '<button class="btn btn-outline btn-sm" style="background:rgba(255,255,255,0.14);color:#fff;border-color:rgba(255,255,255,0.3);padding:4px 10px;" onclick="navigateTo(\'activity-log\')">Lihat Semua</button>') +
+          '</div>';
+      }
+
+      /* ============================================================================
+       * DEPT HEAD (VERIFIKATOR) DASHBOARD
+       * ============================================================================ */
+      function loadDeptHeadDashboard() {
+        var hasCached = !!APP.pageData.dhDash;
+        if (hasCached) {
+          APP.pageData.saDash = APP.pageData.dhDash;
+          renderDeptHeadDashboard();
+          if (isPageCacheFresh('dhDash')) return;
+        } else {
+          renderPageSkeleton('dashboard');
+        }
+        runGas('getDeptHeadDashboard', APP.token, SA_DASH_FILTERS)
+          .then(function (res) {
+            APP.pageData.dhDash = res;
+            APP.pageData.saDash = res;
+            markPageCacheFresh('dhDash');
+            if (APP.currentPage === 'dashboard') renderDeptHeadDashboard();
+            scheduleBackgroundPrefetch();
+          })
+          .catch(function (err) {
+            if (!hasCached) showToast(err.message, 'error');
+          });
+      }
+
+      function renderDeptHeadDashboard() {
+        var d = APP.pageData.dhDash;
+        var k = d.kpis;
+        var sb = d.statusBreakdown || {};
+        var deptLabel = APP.user.Department_Name ? ('Departemen: ' + esc(APP.user.Department_Name)) : 'Wilayah Area Tanggung Jawab Anda';
+
+        var kpiHtml = '<div class="kpi-grid">' +
+          renderWaveKpiCard('blue', 'Total Penilaian', k.totalAudits, deptLabel, UI_ICONS.barChart, UI_ICONS.calendar) +
+          renderWaveKpiCard('amber', 'Menunggu Verifikasi', k.waitingVerification, '<a href="javascript:void(0)" onclick="navigateTo(\'verification\')" style="color:#1D4ED8;font-weight:700;text-decoration:underline;">Verifikasi sekarang →</a>', UI_ICONS.exclamation, UI_ICONS.hourglass) +
+          renderWaveKpiCard('emerald', 'Telah Disetujui', k.completedAudits, 'Masuk rekap resmi', UI_ICONS.checkCircle, UI_ICONS.award) +
+          renderWaveKpiCard('red', 'Perlu Revisi', '<span style="color:#DC2626;">' + (sb.perluRevisi || 0) + '</span>', 'Dikembalikan ke auditor', UI_ICONS.alert, UI_ICONS.alert) +
+          renderWaveKpiCard('cyan', 'Rata-rata Nilai 5S', fmtNum(k.avgScore, 2), 'Dari audit disetujui', UI_ICONS.star, UI_ICONS.trendUp) +
+          renderWaveKpiCard('purple', 'Area Tanggung Jawab', (d.assignedAreas || []).length, 'Area kerja terverifikasi', UI_ICONS.area, UI_ICONS.area) +
+          '</div>';
+
+        var pendingRows = (d.pendingAssessments || []).map(function (p) {
+          return '<tr>' +
+            '<td><b>' + esc(p.Area_Name) + '</b>' + (p.Location ? '<div style="font-size:11px;color:#64748B;">' + esc(p.Location) + '</div>' : '') + '</td>' +
+            '<td>' + esc(p.Department_Name || '-') + '</td>' +
+            '<td>' + esc(p.Auditor_Name) + '</td>' +
+            '<td style="white-space:nowrap;">' + esc(p.Assessment_Date || '-') + '<div style="font-size:11px;color:#64748B;">' + esc(formatPeriodLabel(p.Period_Name)) + '</div></td>' +
+            '<td style="font-weight:800;color:#0F172A;">' + fmtNum(p.Total_Score, 2) + ' ' + gradeBadge(p.Grade) + '</td>' +
+            '<td>' + statusPillWithIcon(p.Status) + '</td>' +
+            '<td><button type="button" class="pill-btn pill-btn-rose" style="background:#DC2626;color:#fff;border-color:#DC2626;" onclick="openAssessmentDetailModal(\'' + esc(p.Assessment_ID) + '\',true)">Lihat Detail</button></td>' +
+            '</tr>';
+        }).join('');
+
+        var pendingCard = renderFancyCard(
+          'Penilaian Menunggu Verifikasi (' + (d.pendingAssessments || []).length + ')',
+          MENU_ICONS.verify,
+          '<div class="table-wrap"><table class="dash-grid-table"><thead><tr><th>Area</th><th>Departemen</th><th>Auditor</th><th>Tanggal</th><th>Nilai Akhir</th><th>Status</th><th>Aksi</th></tr></thead><tbody>' +
+          (pendingRows || '<tr><td colspan="7" style="text-align:center;padding:22px;color:#64748B;">Tidak ada penilaian yang menunggu verifikasi saat ini.</td></tr>') +
+          '</tbody></table></div>',
+          'amber',
+          '<button class="btn btn-outline btn-sm" style="background:rgba(255,255,255,0.14);color:#fff;border-color:rgba(255,255,255,0.3);padding:4px 10px;" onclick="navigateTo(\'verification\')">Buka Menu Verifikasi</button>'
+        );
+
+        var areaListRows = (d.assignedAreas || []).map(function (ar, idx) {
+          return '<tr>' +
+            '<td style="text-align:center;font-weight:700;">' + (idx + 1) + '</td>' +
+            '<td><b>' + esc(ar.Area_Name) + '</b></td>' +
+            '<td>' + esc(ar.Department_Name || APP.user.Department_Name || '-') + '</td>' +
+            '<td>' + esc(ar.Location || '-') + '</td>' +
+            '<td>' + esc(ar.PIC_Area || '-') + '</td>' +
+            '</tr>';
+        }).join('');
+
+        var assignedAreasCard = renderFancyCard(
+          'Daftar Area Tanggung Jawab Anda',
+          UI_ICONS.area,
+          '<div class="dash-grid-table-wrap"><table class="dash-grid-table"><thead><tr><th style="width:42px;text-align:center;">No</th><th>Nama Area</th><th>Departemen</th><th>Lokasi</th><th>PIC Area</th></tr></thead><tbody>' +
+          (areaListRows || '<tr><td colspan="5" style="text-align:center;padding:20px;color:#64748B;">Belum ada area yang ditugaskan. Hubungi Super Admin Utama.</td></tr>') +
+          '</tbody></table></div>',
+          'purple'
+        );
+
+        document.getElementById('pageContent').innerHTML =
+          kpiHtml +
+          '<div style="margin-bottom:16px;">' + pendingCard + '</div>' +
+          '<div class="grid-2">' +
+          renderFancyCard('Rata-rata Nilai 5S per Area', UI_ICONS.barChart, '<div id="dashAreaChartHost">' + renderAreaChartSection() + '</div>', 'blue') +
+          renderFancyCard('Tren Nilai Audit Bulanan', UI_ICONS.pie, '<div id="dashTrendChartHost">' + renderTrendChartSection() + '</div>', 'red') +
+          '</div>' +
+          '<div class="grid-2">' +
+          renderFancyCard('Perbandingan 5 Kategori 5S', UI_ICONS.trendUp, renderCategoryProgressBars(d.categoryComparison, true), 'indigo') +
+          assignedAreasCard +
           '</div>';
       }
 
@@ -3561,6 +3757,7 @@
           var isAct = a.Status === 'Active';
           return '<tr>' +
             '<td><b style="color:#0F172A;">' + esc(a.Area_Name) + '</b></td>' +
+            '<td>' + (a.Department_Name ? '<span class="code-pill-soft">' + esc(a.Department_Name) + '</span>' : '<span style="color:#94A3B8;">-</span>') + '</td>' +
             '<td style="color:#475569;">' + esc(a.Location || '-') + '</td>' +
             '<td>' + esc(a.PIC_Area || '-') + '</td>' +
             '<td><span class="status-pill-soft ' + (isAct ? 'active' : 'inactive') + '">' + (isAct ? icChk : '') + ' ' + esc(a.Status) + '</span></td>' +
@@ -3579,14 +3776,14 @@
           '<div class="bfc-field" style="flex:1.6;">' +
           '<div class="bfc-icon">' + icSearch + '</div>' +
           '<div class="bfc-input-wrap"><label class="bfc-label">Cari Area</label>' +
-          '<input type="text" class="bfc-control" value="' + esc(AREA_UI.search) + '" placeholder="Cari nama area, lokasi, PIC..." oninput="AREA_UI.search=this.value;AREA_UI.page=1;renderAreasPage()"></div>' +
+          '<input type="text" class="bfc-control" value="' + esc(AREA_UI.search) + '" placeholder="Cari nama area, departemen, lokasi, PIC..." oninput="AREA_UI.search=this.value;AREA_UI.page=1;renderAreasPage()"></div>' +
           '</div>' +
           '<button class="btn btn-blue-solid" onclick="openAreaModal()">+ Tambah Area</button>' +
           '</div>' +
           '<div class="forms-table-card"><div class="table-wrap"><table class="forms-blue-table"><thead><tr>' +
-          '<th>Nama Area</th><th>Lokasi</th><th>PIC Area</th><th>Status</th><th>Aksi</th>' +
+          '<th>Nama Area</th><th>Departemen</th><th>Lokasi</th><th>PIC Area</th><th>Status</th><th>Aksi</th>' +
           '</tr></thead><tbody>' +
-          (rows || '<tr><td colspan="5" style="text-align:center;padding:28px;color:#64748B;">Belum ada data area.</td></tr>') +
+          (rows || '<tr><td colspan="6" style="text-align:center;padding:28px;color:#64748B;">Belum ada data area.</td></tr>') +
           '</tbody></table></div>' + renderPaginationFooter(pg, 'gotoAreaPage') + '</div>' +
           '</div>';
       }
@@ -3596,16 +3793,17 @@
         var a = areaId ? (APP.pageData.areas || []).filter(function (x) { return x.Area_ID === areaId; })[0] : null;
         openModal(a ? 'Edit Area Kerja' : 'Tambah Area Kerja',
           '<div class="form-row">' +
-          '<div class="form-group"><label class="form-label">Nama Area *</label><input id="arName" class="form-control" value="' + esc(a ? a.Area_Name : '') + '" placeholder="Contoh: Gudang Sparepart"></div>' +
-          '<div class="form-group"><label class="form-label">Lokasi</label><input id="arLoc" class="form-control" value="' + esc(a ? a.Location : '') + '" placeholder="Contoh: Gedung B Lt.1"></div>' +
+          '<div class="form-group"><label class="form-label">Nama Area *</label><input id="arName" class="form-control" value="' + esc(a ? a.Area_Name : '') + '" placeholder="Contoh: TCF 1"></div>' +
+          '<div class="form-group"><label class="form-label">Departemen</label><input id="arDept" class="form-control" value="' + esc(a ? (a.Department_Name || '') : '') + '" placeholder="Contoh: Production / Quality / GA-EHS"></div>' +
           '</div>' +
           '<div class="form-row">' +
+          '<div class="form-group"><label class="form-label">Lokasi</label><input id="arLoc" class="form-control" value="' + esc(a ? a.Location : '') + '" placeholder="Contoh: Gedung TCF 1"></div>' +
           '<div class="form-group"><label class="form-label">PIC Area</label><input id="arPic" class="form-control" value="' + esc(a ? a.PIC_Area : '') + '" placeholder="Nama penanggung jawab area"></div>' +
+          '</div>' +
           '<div class="form-group"><label class="form-label">Status</label><select id="arStatus" class="form-control">' +
           '<option value="Active" ' + (!a || a.Status === 'Active' ? 'selected' : '') + '>Active</option>' +
           '<option value="Inactive" ' + (a && a.Status === 'Inactive' ? 'selected' : '') + '>Inactive</option>' +
           '</select></div>' +
-          '</div>' +
           '<div class="form-group"><label class="form-label">Deskripsi</label><textarea id="arDesc" class="form-control">' + esc(a ? a.Description : '') + '</textarea></div>',
           '<button class="btn btn-outline" onclick="closeModal()">Batal</button>' +
           '<button class="btn btn-primary" onclick="submitAreaModal(\'' + esc(areaId || '') + '\')">Simpan Area</button>'
@@ -3619,6 +3817,7 @@
         runGas('saveArea', APP.token, {
           Area_ID: areaId,
           Area_Name: name,
+          Department_Name: document.getElementById('arDept').value.trim(),
           Location: document.getElementById('arLoc').value.trim(),
           PIC_Area: document.getElementById('arPic').value.trim(),
           Description: document.getElementById('arDesc').value.trim(),
@@ -3683,21 +3882,25 @@
         var rows = pg.items.map(function (u) {
           var isAct = u.Status === 'Active';
           var isAdminRole = u.Role === 'Super Admin';
+          var isDeptRole = u.Role === 'Dept Head';
           var isPrimaryAdmin = !!u.Is_Primary_Super_Admin;
           var uAvSrc = getAvatarSrcFromUser(u);
-          var avatarBadge = '<div class="avatar-circle" style="width:38px;height:38px;background:' + (isAdminRole ? '#0B2559' : '#2563EB') + ';font-size:13px;border:2px solid ' + (isPrimaryAdmin ? '#FBBF24' : '#DBEAFE') + ';">' +
+          var avatarBg = isAdminRole ? '#0B2559' : (isDeptRole ? '#0F766E' : '#2563EB');
+          var avatarBadge = '<div class="avatar-circle" style="width:38px;height:38px;background:' + avatarBg + ';font-size:13px;border:2px solid ' + (isPrimaryAdmin ? '#FBBF24' : '#DBEAFE') + ';">' +
             (uAvSrc ? '<img src="' + esc(uAvSrc) + '" alt="Avatar">' : getDefaultAvatarSvg()) + '</div>';
           var roleBadgeStyle = isPrimaryAdmin
             ? 'background:linear-gradient(135deg,#0B2559,#1E3A8A);color:#FEF3C7;border:1px solid #F59E0B;'
-            : (isAdminRole ? 'background:#0B2559;color:#FFFFFF;' : 'background:#E0EDFF;color:#1D4ED8;');
-          var roleBadgeText = isPrimaryAdmin ? '★ Super Admin Utama' : esc(u.Role);
+            : (isAdminRole ? 'background:#0B2559;color:#FFFFFF;' : (isDeptRole ? 'background:#CCFBF1;color:#0F766E;border:1px solid #5EEAD4;' : 'background:#E0EDFF;color:#1D4ED8;'));
+          var roleBadgeText = isPrimaryAdmin ? '★ Super Admin Utama' : (isDeptRole ? 'Dept Head (Verifikator)' : esc(u.Role));
+          var subMeta = [u.Job_Title, u.Department_Name].filter(Boolean).join(' • ');
 
           return '<tr>' +
             '<td><div style="display:flex;align-items:center;gap:11px;">' + avatarBadge +
-            '<div><b style="color:#0F172A;">' + esc(u.Name) + '</b><div style="font-size:11.5px;color:#64748B;">(@' + esc(u.Username) + (u.Email ? ' • ' + esc(u.Email) : '') + ')</div></div>' +
+            '<div><b style="color:#0F172A;">' + esc(u.Name) + '</b><div style="font-size:11.5px;color:#64748B;">(@' + esc(u.Username) + (u.Email ? ' • ' + esc(u.Email) : '') + ')</div>' +
+            (subMeta ? '<div style="font-size:11px;color:#0F766E;font-weight:600;margin-top:1px;">' + esc(subMeta) + '</div>' : '') + '</div>' +
             '</div></td>' +
             '<td><span class="badge" style="padding:6px 14px;font-size:12px;' + roleBadgeStyle + '">' + roleBadgeText + '</span></td>' +
-            '<td><div style="font-weight:500;color:#0F172A;font-size:12.5px;">' + (u.Assigned_Area_Names && u.Assigned_Area_Names.length ? esc(u.Assigned_Area_Names.join(', ')) : '<span style="color:#64748B;">Belum ada area default</span>') + '</div></td>' +
+            '<td><div style="font-weight:500;color:#0F172A;font-size:12.5px;">' + (u.Assigned_Area_Names && u.Assigned_Area_Names.length ? esc(u.Assigned_Area_Names.join(', ')) : '<span style="color:#64748B;">Belum ada area ditugaskan</span>') + '</div></td>' +
             '<td style="white-space:nowrap;"><div style="display:inline-flex;align-items:center;gap:7px;"><span style="color:#2563EB;">' + UI_ICONS.clipboard.replace('viewBox', 'width="16" height="16" viewBox') + '</span><b>' + u.Assessment_Total + ' tugas</b> <span style="color:#64748B;">(' + u.Assessment_Approved + ' selesai)</span></div></td>' +
             '<td><span class="status-pill-soft ' + (isAct ? 'active' : 'inactive') + '">' + (isAct ? icChk : '') + ' ' + esc(u.Status) + '</span></td>' +
             '<td style="white-space:nowrap;">' +
@@ -3717,20 +3920,23 @@
           '<div class="bfc-field" style="flex:1.6;">' +
           '<div class="bfc-icon">' + MENU_ICONS.users.replace('viewBox', 'width="17" height="17" viewBox') + '</div>' +
           '<div class="bfc-input-wrap"><label class="bfc-label">Cari Penilai / Pengguna</label>' +
-          '<input type="text" class="bfc-control" value="' + esc(USER_UI.search) + '" placeholder="Cari nama, username, email..." oninput="USER_UI.search=this.value;USER_UI.page=1;renderUsersPage()"></div>' +
+          '<input type="text" class="bfc-control" value="' + esc(USER_UI.search) + '" placeholder="Cari nama, username, email, departemen..." oninput="USER_UI.search=this.value;USER_UI.page=1;renderUsersPage()"></div>' +
           '</div>' +
           '<div class="bfc-divider"></div>' +
           '<div class="bfc-field">' +
           '<div class="bfc-icon" style="background:#EFF6FF;color:#1D4ED8;box-shadow:none;border:1px solid #BFDBFE;">' + MENU_ICONS.verify.replace('viewBox', 'width="17" height="17" viewBox') + '</div>' +
           '<div class="bfc-input-wrap"><label class="bfc-label">Role</label>' +
           '<select class="bfc-control" onchange="USER_UI.role=this.value;USER_UI.page=1;renderUsersPage()">' +
-          '<option value="">Semua Role</option><option value="Penilai" ' + (USER_UI.role === 'Penilai' ? 'selected' : '') + '>Penilai</option><option value="Super Admin" ' + (USER_UI.role === 'Super Admin' ? 'selected' : '') + '>Super Admin</option>' +
+          '<option value="">Semua Role</option>' +
+          '<option value="Penilai" ' + (USER_UI.role === 'Penilai' ? 'selected' : '') + '>Penilai</option>' +
+          '<option value="Dept Head" ' + (USER_UI.role === 'Dept Head' ? 'selected' : '') + '>Dept Head (Verifikator)</option>' +
+          '<option value="Super Admin" ' + (USER_UI.role === 'Super Admin' ? 'selected' : '') + '>Super Admin</option>' +
           '</select></div>' +
           '</div>' +
-          '<button class="btn btn-blue-solid" onclick="openUserModal()">+ Tambah Penilai / Akun</button>' +
+          '<button class="btn btn-blue-solid" onclick="openUserModal()">+ Tambah Akun</button>' +
           '</div>' +
           '<div class="forms-table-card"><div class="table-wrap"><table class="forms-blue-table"><thead><tr>' +
-          '<th>Nama &amp; Username</th><th>Role</th><th>Area Tugas</th><th>Audit</th><th>Status</th><th>Aksi</th>' +
+          '<th>Nama &amp; Username</th><th>Role</th><th>Area Tanggung Jawab</th><th>Audit</th><th>Status</th><th>Aksi</th>' +
           '</tr></thead><tbody>' +
           (rows || '<tr><td colspan="6" style="text-align:center;padding:28px;color:#64748B;">Belum ada data pengguna.</td></tr>') +
           '</tbody></table></div>' + renderPaginationFooter(pg, 'gotoUserPage') + '</div>' +
@@ -3789,9 +3995,14 @@
           '<div class="form-row">' +
           '<div class="form-group"><label class="form-label">' + (u ? 'Password Baru (kosongkan jika tetap)' : 'Password *') + '</label><input type="password" id="uPassword" class="form-control" placeholder="Minimal 6 karakter"></div>' +
           '<div class="form-group"><label class="form-label">Role</label><select id="uRole" class="form-control"' + (u && u.Is_Primary_Super_Admin ? ' disabled' : '') + '>' +
-          '<option value="Penilai" ' + (!u || u.Role === 'Penilai' ? 'selected' : '') + '>Penilai</option>' +
+          '<option value="Penilai" ' + (!u || u.Role === 'Penilai' ? 'selected' : '') + '>Penilai / Auditor</option>' +
+          '<option value="Dept Head" ' + (u && u.Role === 'Dept Head' ? 'selected' : '') + '>Dept Head (Verifikator)</option>' +
           '<option value="Super Admin" ' + (u && u.Role === 'Super Admin' ? 'selected' : '') + '>Super Admin</option>' +
           '</select></div>' +
+          '</div>' +
+          '<div class="form-row">' +
+          '<div class="form-group"><label class="form-label">Jabatan</label><input id="uJobTitle" class="form-control" value="' + esc(u ? (u.Job_Title || '') : '') + '" placeholder="Contoh: Dept Head Production / Auditor 5S"></div>' +
+          '<div class="form-group"><label class="form-label">Departemen</label><input id="uDeptName" class="form-control" value="' + esc(u ? (u.Department_Name || '') : '') + '" placeholder="Contoh: Production, Quality, GA-EHS"></div>' +
           '</div>' +
           '<div class="form-row">' +
           '<div class="form-group"><label class="form-label">Email</label><input type="email" id="uEmail" class="form-control" value="' + esc(u ? u.Email : '') + '"></div>' +
@@ -3801,7 +4012,7 @@
           '</select></div>' +
           '</div>' +
           (u && u.Is_Primary_Super_Admin ? '<div style="font-size:11.5px;color:#B45309;background:#FEF3C7;border:1px solid #FDE68A;border-radius:8px;padding:7px 11px;margin-bottom:12px;">Role dan status <b>Super Admin Utama</b> dikunci untuk menjaga akses utama.</div>' : '') +
-          '<div class="form-group"><label class="form-label">Area Tugas Default</label><div style="max-height:140px;overflow-y:auto;border:1px solid var(--gray-200);border-radius:6px;padding:8px 12px;">' + areaCheckboxes + '</div></div>',
+          '<div class="form-group"><label class="form-label">Area Tugas / Wilayah Tanggung Jawab (wajib untuk Dept Head)</label><div style="max-height:140px;overflow-y:auto;border:1px solid var(--gray-200);border-radius:6px;padding:8px 12px;">' + areaCheckboxes + '</div></div>',
           '<button class="btn btn-outline" onclick="closeModal()">Batal</button>' +
           '<button class="btn btn-primary" onclick="submitUserModal(\'' + esc(userId || '') + '\')">Simpan Pengguna</button>'
         );
@@ -3816,6 +4027,8 @@
           Username: document.getElementById('uUsername').value.trim(),
           Password: document.getElementById('uPassword').value,
           Role: document.getElementById('uRole').value,
+          Job_Title: document.getElementById('uJobTitle').value.trim(),
+          Department_Name: document.getElementById('uDeptName').value.trim(),
           Assigned_Area_IDs: areas,
           Email: document.getElementById('uEmail').value.trim(),
           Status: document.getElementById('uStatus').value,
@@ -3877,23 +4090,28 @@
        * ============================================================================ */
       var SCHED_UI = { search: '', page: 1 };
       function loadSchedulesPage() {
-        var hasAllCached = !!(APP.pageData.schedules && APP.pageData.forms && APP.pageData.scheduleAuditors);
+        var canManageSched = isSuperAdmin();
+        var hasAllCached = canManageSched
+          ? !!(APP.pageData.schedules && APP.pageData.forms && APP.pageData.scheduleAuditors)
+          : !!APP.pageData.schedules;
         if (hasAllCached) {
           renderSchedulesPage();
-          if (isPageCacheFresh('schedules') && isPageCacheFresh('forms')) return;
+          if (isPageCacheFresh('schedules') && (!canManageSched || isPageCacheFresh('forms'))) return;
         } else {
           renderPageSkeleton('table');
         }
-        var needForms = !APP.pageData.forms || !isPageCacheFresh('forms');
+        var needForms = canManageSched && (!APP.pageData.forms || !isPageCacheFresh('forms'));
         Promise.all([
           runGas('getSchedules', APP.token, {}),
-          needForms ? runGas('getForms', APP.token) : Promise.resolve({ forms: APP.pageData.forms })
+          needForms ? runGas('getForms', APP.token) : Promise.resolve({ forms: APP.pageData.forms || [] })
         ]).then(function (res) {
           APP.pageData.schedules = res[0].schedules || [];
-          APP.pageData.scheduleAuditors = res[0].auditors || APP.pageData.scheduleAuditors || [];
-          APP.pageData.forms = res[1].forms || [];
+          if (res[0].auditors) APP.pageData.scheduleAuditors = res[0].auditors;
+          if (canManageSched) {
+            APP.pageData.forms = res[1].forms || [];
+            markPageCacheFresh('forms');
+          }
           markPageCacheFresh('schedules');
-          markPageCacheFresh('forms');
           if (APP.currentPage === 'schedules') renderSchedulesPage();
         }).catch(function (err) {
           if (!hasAllCached) showToast(err.message, 'error');
@@ -3921,22 +4139,25 @@
         var icPencil = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>';
         var icTrash = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>';
 
+        var canManageSched = isSuperAdmin();
         var rows = pg.items.map(function (s) {
-          var canModify = s.Assessment_Status === 'Belum Dinilai';
-          return '<tr>' +
-            '<td><b style="color:#0F172A;">' + esc(formatPeriodLabel(s.Period_Name)) + '</b></td>' +
-            '<td style="white-space:nowrap;color:#334155;">' + esc(s.Start_Date) + ' s/d ' + esc(s.End_Date) + '</td>' +
-            '<td><b style="color:#0F172A;">' + esc(s.Area_Name) + '</b>' + (s.Location ? '<div style="font-size:11.5px;color:#64748B;">' + esc(s.Location) + '</div>' : '') + '</td>' +
-            '<td style="color:#0F172A;font-weight:500;">' + esc(s.Auditor_Name) + '</td>' +
-            '<td>' + esc(s.Form_Name) + ' <span class="code-pill-soft" style="padding:2px 8px;font-size:11px;">' + esc(s.Version_Label) + '</span></td>' +
-            '<td>' + statusPillWithIcon(s.Assessment_Status) + '</td>' +
-            '<td style="white-space:nowrap;">' +
-            (canModify ? '<div style="display:flex;gap:6px;">' +
+          var canModify = canManageSched && s.Assessment_Status === 'Belum Dinilai';
+          var actionCell = canModify
+            ? '<div style="display:flex;gap:6px;">' +
               '<button class="pill-btn pill-btn-blue" onclick="openEditScheduleModal(\'' + esc(s.Schedule_ID) + '\')">' + icPencil + ' Edit</button>' +
               '<button class="pill-btn pill-btn-rose" onclick="deleteScheduleNow(\'' + esc(s.Schedule_ID) + '\')">' + icTrash + ' Hapus</button>' +
               '</div>'
-              : '<button class="pill-btn pill-btn-blue" style="background:#FFFFFF;border-color:#CBD5E1;color:#0F172A;" onclick="openAssessmentDetailModal(\'' + esc(s.Assessment_ID) + '\')">' + UI_ICONS.barChart.replace('viewBox', 'width="13" height="13" viewBox') + ' Lihat Hasil</button>') +
-            '</td>' +
+            : (s.Assessment_ID && s.Assessment_Status !== 'Belum Dinilai'
+              ? '<button class="pill-btn pill-btn-blue" style="background:#FFFFFF;border-color:#CBD5E1;color:#0F172A;" onclick="openAssessmentDetailModal(\'' + esc(s.Assessment_ID) + '\',' + (s.Assessment_Status === 'Menunggu Verifikasi') + ')">' + UI_ICONS.barChart.replace('viewBox', 'width="13" height="13" viewBox') + ' Lihat Hasil</button>'
+              : '<span style="font-size:12px;color:#94A3B8;">Menunggu audit</span>');
+          return '<tr>' +
+            '<td><b style="color:#0F172A;">' + esc(formatPeriodLabel(s.Period_Name)) + '</b></td>' +
+            '<td style="white-space:nowrap;color:#334155;">' + esc(s.Start_Date) + ' s/d ' + esc(s.End_Date) + '</td>' +
+            '<td><b style="color:#0F172A;">' + esc(s.Area_Name) + '</b>' + (s.Department_Name ? ' <span class="code-pill-soft" style="padding:1px 7px;font-size:10.5px;">' + esc(s.Department_Name) + '</span>' : '') + (s.Location ? '<div style="font-size:11.5px;color:#64748B;">' + esc(s.Location) + '</div>' : '') + '</td>' +
+            '<td style="color:#0F172A;font-weight:500;">' + esc(s.Auditor_Name) + '</td>' +
+            '<td>' + esc(s.Form_Name) + ' <span class="code-pill-soft" style="padding:2px 8px;font-size:11px;">' + esc(s.Version_Label) + '</span></td>' +
+            '<td>' + statusPillWithIcon(s.Assessment_Status) + '</td>' +
+            '<td style="white-space:nowrap;">' + actionCell + '</td>' +
             '</tr>';
         }).join('');
 
@@ -3948,7 +4169,7 @@
           '<div class="bfc-input-wrap"><label class="bfc-label">Cari Jadwal</label>' +
           '<input type="text" class="bfc-control" value="' + esc(SCHED_UI.search) + '" placeholder="Cari periode, area, penilai..." oninput="SCHED_UI.search=this.value;SCHED_UI.page=1;renderSchedulesPage()"></div>' +
           '</div>' +
-          '<button class="btn btn-blue-solid" onclick="openCreateScheduleModal()">+ Buat Jadwal Audit Baru</button>' +
+          (canManageSched ? '<button class="btn btn-blue-solid" onclick="openCreateScheduleModal()">+ Buat Jadwal Audit Baru</button>' : '') +
           '</div>' +
           '<div class="forms-table-card"><div class="table-wrap"><table class="forms-blue-table"><thead><tr>' +
           '<th>Periode</th><th>Tanggal Audit</th><th>Area</th><th>Penilai</th><th>Form</th><th>Status Audit</th><th>Aksi</th>' +
@@ -4092,7 +4313,7 @@
       /* ============================================================================
        * SUPER ADMIN: HASIL PENILAIAN & VERIFIKASI PENILAIAN
        * ============================================================================ */
-      var RESULTS_UI = { mode: 'all', statusTab: 'Menunggu Verifikasi', search: '', areaId: '', period: '', page: 1 };
+      var RESULTS_UI = { mode: 'all', statusTab: 'Menunggu Verifikasi', search: '', dept: '', areaId: '', date: '', period: '', page: 1 };
       function loadResultsPage(mode, opts) {
         RESULTS_UI.mode = mode || 'all';
         if (mode === 'verification' && !RESULTS_UI.statusTab) RESULTS_UI.statusTab = 'Menunggu Verifikasi';
@@ -4123,38 +4344,81 @@
 
       function renderResultsPage() {
         var isVer = RESULTS_UI.mode === 'verification';
+        var allA = APP.pageData.assessments || [];
         var targetPeriod = (!isVer && RESULTS_UI.period) ? formatPeriodLabel(RESULTS_UI.period) : '';
-        var list = (APP.pageData.assessments || []).filter(function (a) {
+
+        var deptSet = {};
+        (APP.areas || []).forEach(function (ar) {
+          if (ar.Department_Name) deptSet[String(ar.Department_Name).trim()] = true;
+        });
+        allA.forEach(function (a) {
+          if (a.Department_Name) deptSet[String(a.Department_Name).trim()] = true;
+        });
+        var deptList = Object.keys(deptSet).sort();
+
+        var list = allA.filter(function (a) {
           if (isVer && RESULTS_UI.statusTab !== 'Semua' && a.Status !== RESULTS_UI.statusTab) return false;
-          if (!isVer && RESULTS_UI.areaId && String(a.Area_ID) !== String(RESULTS_UI.areaId)) return false;
+          if (RESULTS_UI.dept && String(a.Department_Name || '') !== String(RESULTS_UI.dept)) return false;
+          if (RESULTS_UI.areaId && String(a.Area_ID) !== String(RESULTS_UI.areaId)) return false;
+          if (isVer && RESULTS_UI.date && String(a.Assessment_Date || '').substring(0, 10) !== String(RESULTS_UI.date)) return false;
           if (targetPeriod && formatPeriodLabel(a.Period_Name) !== targetPeriod) return false;
           if (RESULTS_UI.search) {
             var q = RESULTS_UI.search.toLowerCase();
-            if ((a.Area_Name + ' ' + a.Auditor_Name + ' ' + formatPeriodLabel(a.Period_Name)).toLowerCase().indexOf(q) === -1) return false;
+            if ((a.Area_Name + ' ' + (a.Department_Name || '') + ' ' + a.Auditor_Name + ' ' + formatPeriodLabel(a.Period_Name)).toLowerCase().indexOf(q) === -1) return false;
           }
           return true;
         });
 
+        var verKpiHtml = '';
         var tabBar = '';
         if (isVer) {
-          var allA = APP.pageData.assessments || [];
+          var cTot = allA.length;
           var cWait = allA.filter(function (x) { return x.Status === 'Menunggu Verifikasi'; }).length;
           var cRev = allA.filter(function (x) { return x.Status === 'Perlu Revisi'; }).length;
           var cApp = allA.filter(function (x) { return x.Status === 'Disetujui'; }).length;
+
+          verKpiHtml = '<div class="ver-kpi-grid">' +
+            renderWaveKpiCard('blue', 'Total Penilaian', cTot, 'Seluruh data audit', UI_ICONS.barChart, UI_ICONS.calendar) +
+            renderWaveKpiCard('amber', 'Menunggu Verifikasi', cWait, 'Perlu diperiksa segera', UI_ICONS.exclamation, UI_ICONS.hourglass) +
+            renderWaveKpiCard('emerald', 'Telah Disetujui', cApp, 'Audit terverifikasi resmi', UI_ICONS.checkCircle, UI_ICONS.award) +
+            renderWaveKpiCard('red', 'Perlu Revisi', '<span style="color:#DC2626;">' + cRev + '</span>', 'Dikembalikan ke auditor', UI_ICONS.alert, UI_ICONS.alert) +
+            '</div>';
+
           tabBar = '<div class="blue-filter-card" style="padding:8px 14px !important;gap:8px;margin-bottom:14px;">' +
             '<button class="pill-btn ' + (RESULTS_UI.statusTab === 'Menunggu Verifikasi' ? 'btn-blue-solid' : 'pill-btn-blue') + '" style="padding:7px 14px !important;" onclick="RESULTS_UI.statusTab=\'Menunggu Verifikasi\';RESULTS_UI.page=1;renderResultsPage()">Menunggu Verifikasi (' + cWait + ')</button>' +
             '<button class="pill-btn ' + (RESULTS_UI.statusTab === 'Perlu Revisi' ? 'btn-blue-solid' : 'pill-btn-rose') + '" style="padding:7px 14px !important;" onclick="RESULTS_UI.statusTab=\'Perlu Revisi\';RESULTS_UI.page=1;renderResultsPage()">Perlu Revisi (' + cRev + ')</button>' +
             '<button class="pill-btn ' + (RESULTS_UI.statusTab === 'Disetujui' ? 'btn-blue-solid' : 'pill-btn-green') + '" style="padding:7px 14px !important;" onclick="RESULTS_UI.statusTab=\'Disetujui\';RESULTS_UI.page=1;renderResultsPage()">Disetujui (' + cApp + ')</button>' +
-            '<button class="pill-btn ' + (RESULTS_UI.statusTab === 'Semua' ? 'btn-blue-solid' : 'pill-btn-blue') + '" style="padding:7px 14px !important;" onclick="RESULTS_UI.statusTab=\'Semua\';RESULTS_UI.page=1;renderResultsPage()">Semua</button>' +
+            '<button class="pill-btn ' + (RESULTS_UI.statusTab === 'Semua' ? 'btn-blue-solid' : 'pill-btn-blue') + '" style="padding:7px 14px !important;" onclick="RESULTS_UI.statusTab=\'Semua\';RESULTS_UI.page=1;renderResultsPage()">Semua (' + cTot + ')</button>' +
             '</div>';
         }
 
         var icSearch = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>';
         var pg = paginateArray(list, RESULTS_UI.page, 10);
-        var rows = pg.items.map(function (a) {
+        var startNo = pg.startNum ? (pg.startNum - 1) : 0;
+        var rows = pg.items.map(function (a, idx) {
           var isWait = a.Status === 'Menunggu Verifikasi';
+          var canActionVerify = isWait && isVerifier() && String(a.Auditor_ID || '') !== String(APP.user.User_ID || '');
+          if (isVer) {
+            return '<tr>' +
+              '<td style="text-align:center;font-weight:700;color:#64748B;">' + (startNo + idx + 1) + '</td>' +
+              '<td style="white-space:nowrap;"><b style="color:#0F172A;">' + esc(a.Assessment_Date || '-') + '</b><div style="font-size:11.5px;color:#64748B;">' + esc(formatPeriodLabel(a.Period_Name)) + '</div></td>' +
+              '<td>' + (a.Department_Name ? '<span class="code-pill-soft">' + esc(a.Department_Name) + '</span>' : '<span style="color:#94A3B8;">-</span>') + '</td>' +
+              '<td><b style="color:#0F172A;">' + esc(a.Area_Name) + '</b>' + (a.Location ? '<div style="font-size:11.5px;color:#64748B;">' + esc(a.Location) + '</div>' : '') + '</td>' +
+              '<td style="color:#0F172A;font-weight:500;">' + esc(a.Auditor_Name) + '</td>' +
+              '<td style="white-space:nowrap;"><b style="font-size:14.5px;color:#0F172A;">' + fmtNum(a.Total_Score, 2) + '</b> ' + gradeBadge(a.Grade) + '</td>' +
+              '<td style="white-space:nowrap;">' + statusPillWithIcon(a.Status) + '</td>' +
+              '<td style="white-space:nowrap;">' +
+              '<div style="display:flex;gap:6px;">' +
+              '<button class="pill-btn ' + (canActionVerify ? 'pill-btn-rose' : 'pill-btn-blue') + '" style="padding:6px 10px;' + (canActionVerify ? 'background:#DC2626;color:#fff;border-color:#DC2626;' : 'background:#FFFFFF;border-color:#CBD5E1;color:#0F172A;') + '" onclick="openAssessmentDetailModal(\'' + esc(a.Assessment_ID) + '\',' + canActionVerify + ')">' +
+              UI_ICONS.fileDoc.replace('viewBox', 'width="13" height="13" viewBox') + ' ' + (canActionVerify ? 'Verifikasi' : 'Detail') + '</button>' +
+              '<button class="pill-btn" style="padding:6px 10px;background:linear-gradient(135deg,#0D47A1,#1976D2);color:#fff;" onclick="triggerExportAssessmentPdf(\'' + esc(a.Assessment_ID) + '\')">' +
+              UI_ICONS.fileDoc.replace('viewBox', 'width="13" height="13" viewBox') + ' PDF</button>' +
+              '</div>' +
+              '</td>' +
+              '</tr>';
+          }
           return '<tr>' +
-            '<td><b style="color:#0F172A;">' + esc(a.Area_Name) + '</b>' + (a.Location ? '<div style="font-size:11.5px;color:#64748B;">' + esc(a.Location) + '</div>' : '') + '</td>' +
+            '<td><b style="color:#0F172A;">' + esc(a.Area_Name) + '</b>' + (a.Department_Name ? ' <span class="code-pill-soft" style="padding:1px 7px;font-size:10.5px;">' + esc(a.Department_Name) + '</span>' : '') + (a.Location ? '<div style="font-size:11.5px;color:#64748B;">' + esc(a.Location) + '</div>' : '') + '</td>' +
             '<td><b style="color:#0F172A;">' + esc(formatPeriodLabel(a.Period_Name)) + '</b><div style="font-size:11.5px;color:#64748B;">' + esc(a.Assessment_Date || '-') + '</div></td>' +
             '<td style="color:#0F172A;font-weight:500;">' + esc(a.Auditor_Name) + '</td>' +
             '<td><b style="font-size:14.5px;color:#0F172A;">' + fmtNum(a.Total_Score, 2) + '</b> ' + gradeBadge(a.Grade) + '</td>' +
@@ -4162,8 +4426,8 @@
             '<td>' + statusPillWithIcon(a.Status) + '</td>' +
             '<td style="white-space:nowrap;">' +
             '<div style="display:flex;gap:6px;">' +
-            '<button class="pill-btn ' + (isWait ? 'pill-btn-rose' : 'pill-btn-blue') + '" style="' + (isWait ? 'background:#DC2626;color:#fff;border-color:#DC2626;' : 'background:#FFFFFF;border-color:#CBD5E1;color:#0F172A;') + '" onclick="openAssessmentDetailModal(\'' + esc(a.Assessment_ID) + '\',' + isWait + ')">' +
-            UI_ICONS.fileDoc.replace('viewBox', 'width="13" height="13" viewBox') + ' ' + (isWait ? 'Tinjau &amp; Verifikasi' : 'Detail') + '</button>' +
+            '<button class="pill-btn ' + (canActionVerify ? 'pill-btn-rose' : 'pill-btn-blue') + '" style="' + (canActionVerify ? 'background:#DC2626;color:#fff;border-color:#DC2626;' : 'background:#FFFFFF;border-color:#CBD5E1;color:#0F172A;') + '" onclick="openAssessmentDetailModal(\'' + esc(a.Assessment_ID) + '\',' + canActionVerify + ')">' +
+            UI_ICONS.fileDoc.replace('viewBox', 'width="13" height="13" viewBox') + ' ' + (canActionVerify ? 'Tinjau &amp; Verifikasi' : 'Detail') + '</button>' +
             '<button class="pill-btn" style="background:linear-gradient(135deg,#0D47A1,#1976D2);color:#fff;" onclick="triggerExportAssessmentPdf(\'' + esc(a.Assessment_ID) + '\')">' +
             UI_ICONS.fileDoc.replace('viewBox', 'width="13" height="13" viewBox') + ' PDF</button>' +
             '</div>' +
@@ -4173,37 +4437,56 @@
 
         var resAreaList = APP.areas || [];
         var resPeriodList = getScheduledPeriodOptions();
-        var hasResFilter = !!(RESULTS_UI.search || RESULTS_UI.areaId || RESULTS_UI.period);
+        var hasResFilter = !!(RESULTS_UI.search || RESULTS_UI.dept || RESULTS_UI.areaId || RESULTS_UI.date || RESULTS_UI.period);
+
+        var filterBarHtml = '<div class="blue-filter-card">' +
+          '<div class="bfc-field" style="flex:1.3;min-width:190px;">' +
+          '<div class="bfc-icon">' + icSearch + '</div>' +
+          '<div class="bfc-input-wrap"><label class="bfc-label">Cari Penilaian</label>' +
+          '<input type="text" class="bfc-control" value="' + esc(RESULTS_UI.search) + '" placeholder="Cari nama area, auditor..." oninput="RESULTS_UI.search=this.value;RESULTS_UI.page=1;renderResultsPage()"></div>' +
+          '</div>' +
+          (deptList.length > 0 ? '<div class="bfc-field" style="flex:0.95;min-width:150px;">' +
+            '<div class="bfc-icon" style="background:#EFF6FF;color:#1D4ED8;box-shadow:none;border:1px solid #BFDBFE;">' + UI_ICONS.dept + '</div>' +
+            '<div class="bfc-input-wrap"><label class="bfc-label">Departemen</label>' +
+            '<select class="bfc-control" onchange="RESULTS_UI.dept=this.value;RESULTS_UI.page=1;renderResultsPage()">' +
+            '<option value="">Semua Departemen</option>' + deptList.map(function (dn) { return '<option value="' + esc(dn) + '" ' + (RESULTS_UI.dept === dn ? 'selected' : '') + '>' + esc(dn) + '</option>'; }).join('') +
+            '</select></div>' +
+            '</div>' : '') +
+          '<div class="bfc-field" style="flex:0.95;min-width:155px;">' +
+          '<div class="bfc-icon" style="background:#EFF6FF;color:#1D4ED8;box-shadow:none;border:1px solid #BFDBFE;">' + UI_ICONS.area + '</div>' +
+          '<div class="bfc-input-wrap"><label class="bfc-label">Area</label>' +
+          '<select class="bfc-control" onchange="RESULTS_UI.areaId=this.value;RESULTS_UI.page=1;renderResultsPage()">' +
+          '<option value="">Semua Area</option>' + resAreaList.map(function (ar) { return '<option value="' + esc(ar.Area_ID) + '" ' + (String(RESULTS_UI.areaId) === String(ar.Area_ID) ? 'selected' : '') + '>' + esc(ar.Area_Name) + '</option>'; }).join('') +
+          '</select></div>' +
+          '</div>' +
+          (isVer
+            ? '<div class="bfc-field" style="flex:0.9;min-width:155px;">' +
+              '<div class="bfc-icon" style="background:#EFF6FF;color:#1D4ED8;box-shadow:none;border:1px solid #BFDBFE;">' + UI_ICONS.calendar + '</div>' +
+              '<div class="bfc-input-wrap"><label class="bfc-label">Tanggal</label>' +
+              '<input type="date" class="bfc-control" value="' + esc(RESULTS_UI.date || '') + '" onchange="RESULTS_UI.date=this.value;RESULTS_UI.page=1;renderResultsPage()"></div>' +
+              '</div>'
+            : '<div class="bfc-field" style="flex:0.95;min-width:155px;">' +
+              '<div class="bfc-icon" style="background:#EFF6FF;color:#1D4ED8;box-shadow:none;border:1px solid #BFDBFE;">' + UI_ICONS.calendar + '</div>' +
+              '<div class="bfc-input-wrap"><label class="bfc-label">Periode</label>' +
+              '<select class="bfc-control" onchange="RESULTS_UI.period=this.value;RESULTS_UI.page=1;renderResultsPage()">' +
+              '<option value="">Semua Periode</option>' + resPeriodList.map(function (p) { return '<option value="' + esc(p) + '" ' + (targetPeriod === p ? 'selected' : '') + '>' + esc(p) + '</option>'; }).join('') +
+              '</select></div>' +
+              '</div>') +
+          (hasResFilter ? '<button type="button" class="pill-btn pill-btn-blue" style="padding:8px 14px;" onclick="RESULTS_UI.search=\'\';RESULTS_UI.dept=\'\';RESULTS_UI.areaId=\'\';RESULTS_UI.date=\'\';RESULTS_UI.period=\'\';RESULTS_UI.page=1;renderResultsPage()">Reset</button>' : '') +
+          '</div>';
+
+        var tableHead = isVer
+          ? '<tr><th style="width:46px;text-align:center;">No</th><th>Tanggal Penilaian</th><th>Departemen</th><th>Nama Area</th><th>Nama Auditor</th><th>Nilai Akhir</th><th>Status</th><th>Aksi</th></tr>'
+          : '<tr><th>Area</th><th>Periode &amp; Tanggal</th><th>Penilai</th><th>Nilai &amp; Grade</th><th>Dokumentasi</th><th>Status</th><th>Aksi</th></tr>';
+        var colSpan = isVer ? 8 : 7;
 
         document.getElementById('pageContent').innerHTML =
           '<div class="forms-showcase-wrap" style="padding-bottom:34px;">' +
+          verKpiHtml +
           tabBar +
-          '<div class="blue-filter-card">' +
-          '<div class="bfc-field" style="flex:1.4;min-width:210px;">' +
-          '<div class="bfc-icon">' + icSearch + '</div>' +
-          '<div class="bfc-input-wrap"><label class="bfc-label">Cari Penilaian</label>' +
-          '<input type="text" class="bfc-control" value="' + esc(RESULTS_UI.search) + '" placeholder="Cari area, penilai, periode..." oninput="RESULTS_UI.search=this.value;RESULTS_UI.page=1;renderResultsPage()"></div>' +
-          '</div>' +
-          (!isVer ? '<div class="bfc-divider"></div><div class="bfc-field" style="flex:1;min-width:170px;">' +
-            '<div class="bfc-icon" style="background:#EFF6FF;color:#1D4ED8;box-shadow:none;border:1px solid #BFDBFE;">' + UI_ICONS.area + '</div>' +
-            '<div class="bfc-input-wrap"><label class="bfc-label">Area</label>' +
-            '<select class="bfc-control" onchange="RESULTS_UI.areaId=this.value;RESULTS_UI.page=1;renderResultsPage()">' +
-            '<option value="">Semua Area</option>' + resAreaList.map(function (ar) { return '<option value="' + esc(ar.Area_ID) + '" ' + (String(RESULTS_UI.areaId) === String(ar.Area_ID) ? 'selected' : '') + '>' + esc(ar.Area_Name) + '</option>'; }).join('') +
-            '</select></div>' +
-            '</div>' +
-            '<div class="bfc-field" style="flex:1;min-width:170px;">' +
-            '<div class="bfc-icon" style="background:#EFF6FF;color:#1D4ED8;box-shadow:none;border:1px solid #BFDBFE;">' + UI_ICONS.calendar + '</div>' +
-            '<div class="bfc-input-wrap"><label class="bfc-label">Periode</label>' +
-            '<select class="bfc-control" onchange="RESULTS_UI.period=this.value;RESULTS_UI.page=1;renderResultsPage()">' +
-            '<option value="">Semua Periode</option>' + resPeriodList.map(function (p) { return '<option value="' + esc(p) + '" ' + (targetPeriod === p ? 'selected' : '') + '>' + esc(p) + '</option>'; }).join('') +
-            '</select></div>' +
-            '</div>' +
-            (hasResFilter ? '<button type="button" class="pill-btn pill-btn-blue" style="padding:8px 14px;" onclick="RESULTS_UI.search=\'\';RESULTS_UI.areaId=\'\';RESULTS_UI.period=\'\';RESULTS_UI.page=1;renderResultsPage()">Reset</button>' : '') : '') +
-          '</div>' +
-          '<div class="forms-table-card"><div class="table-wrap"><table class="forms-blue-table"><thead><tr>' +
-          '<th>Area</th><th>Periode &amp; Tanggal</th><th>Penilai</th><th>Nilai &amp; Grade</th><th>Dokumentasi</th><th>Status</th><th>Aksi</th>' +
-          '</tr></thead><tbody>' +
-          (rows || '<tr><td colspan="7" style="text-align:center;padding:28px;color:#64748B;">Tidak ada data penilaian pada filter ini.</td></tr>') +
+          filterBarHtml +
+          '<div class="forms-table-card"><div class="table-wrap"><table class="forms-blue-table"><thead>' + tableHead + '</thead><tbody>' +
+          (rows || '<tr><td colspan="' + colSpan + '" style="text-align:center;padding:28px;color:#64748B;">Tidak ada data penilaian pada filter ini.</td></tr>') +
           '</tbody></table></div>' + renderPaginationFooter(pg, 'gotoResultsPage') + '</div>' +
           '</div>';
       }
@@ -4245,7 +4528,9 @@
       function renderAssessmentDetailModalContent(d, allowVerify, imgMap) {
         APP.pageData.detailImages = imgMap || {};
         var a = d.assessment;
-        var canVerify = allowVerify && APP.user.Role === 'Super Admin' && a.Status === 'Menunggu Verifikasi';
+        var isOwnAudit = String(a.Auditor_ID || '') === String(APP.user.User_ID || '');
+        var canVerify = allowVerify && isVerifier() && a.Status === 'Menunggu Verifikasi' && !isOwnAudit;
+        var verifierTitle = isDeptHead() ? 'Tindakan Verifikasi Dept Head' : 'Tindakan Verifikasi Super Admin';
 
         var catCards = d.categories.map(function (c) {
           var r = (d.categoryResults || []).filter(function (x) { return x.Category_ID === c.Category_ID; })[0] || {};
@@ -4294,19 +4579,19 @@
 
         var verifyBox = canVerify ?
           '<div style="margin-top:16px;padding:14px;border:1.5px solid var(--navy-900);border-radius:8px;background:#F8FAFC;">' +
-          '<div style="font-weight:700;font-size:13.5px;margin-bottom:8px;">Tindakan Verifikasi Super Admin</div>' +
+          '<div style="font-weight:700;font-size:13.5px;margin-bottom:8px;">' + esc(verifierTitle) + '</div>' +
           '<div class="form-group"><label class="form-label">Catatan Persetujuan / Alasan Revisi (wajib jika meminta revisi)</label>' +
           '<textarea id="verifyReasonInput" class="form-control" style="min-height:66px;" placeholder="Tuliskan catatan verifikasi atau alasan revisi secara spesifik..."></textarea></div>' +
-          '<div style="display:flex;gap:10px;justify-content:flex-end;">' +
-          '<button class="btn btn-danger" onclick="submitVerificationAction(\'' + esc(a.Assessment_ID) + '\',\'revision\')">Minta Revisi</button>' +
+          '<div style="display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap;">' +
+          '<button class="btn btn-danger" onclick="submitVerificationAction(\'' + esc(a.Assessment_ID) + '\',\'revision\')">Kembalikan untuk Revisi</button>' +
           '<button class="btn btn-success" onclick="submitVerificationAction(\'' + esc(a.Assessment_ID) + '\',\'approve\')">Setujui Penilaian</button>' +
           '</div>' +
           '</div>' : '';
 
         var bodyHtml =
           '<div class="form-row" style="margin-bottom:12px;font-size:13px;">' +
-          '<div><b>Area:</b> ' + esc(a.Area_Name) + '<br><b>Lokasi / PIC:</b> ' + esc(a.Location || '-') + ' / ' + esc(a.PIC_Area || '-') + '</div>' +
-          '<div><b>Penilai:</b> ' + esc(a.Auditor_Name) + '<br><b>Periode / Tanggal:</b> ' + esc(formatPeriodLabel(a.Period_Name)) + ' (' + esc(a.Assessment_Date || '-') + ')</div>' +
+          '<div><b>Area:</b> ' + esc(a.Area_Name) + (a.Department_Name ? ' <span class="code-pill-soft" style="padding:1px 7px;font-size:11px;">' + esc(a.Department_Name) + '</span>' : '') + '<br><b>Lokasi / PIC:</b> ' + esc(a.Location || '-') + ' / ' + esc(a.PIC_Area || '-') + '</div>' +
+          '<div><b>Penilai:</b> ' + esc(a.Auditor_Name) + '<br><b>Periode / Tanggal:</b> ' + esc(formatPeriodLabel(a.Period_Name)) + ' (' + esc(a.Assessment_Date || '-') + ')' + (a.Submitted_At ? '<br><b>Waktu Submit:</b> ' + esc(fmtDateTime(a.Submitted_At)) : '') + '</div>' +
           '</div>' +
           '<div class="kpi-grid-3" style="margin-bottom:12px;">' +
           '<div class="kpi-card accent-blue"><div class="kpi-label">Nilai Akhir</div><div class="kpi-value">' + fmtNum(a.Total_Score, 2) + '</div></div>' +
@@ -4378,10 +4663,32 @@
             }).then(function (res) {
               setLoading(false); closeModal();
               showToast(res.message, 'success');
+              if (typeof showSubmitSuccessCheckmark === 'function') {
+                showSubmitSuccessCheckmark(action === 'approve' ? 'Penilaian Disetujui' : 'Permintaan Revisi Terkirim');
+              }
               APP.notifications = (APP.notifications || []).filter(function (n) { return n.assessmentId !== assessmentId; });
+              APP.pageData.dhDash = null;
+              APP.pageData.saDash = null;
+              APP.pageData.assessments = null;
+              APP.pageData.reports = null;
+              APP.pageData.logs = null;
+              if (APP.pageVersions) {
+                delete APP.pageVersions.dhDash;
+                delete APP.pageVersions.saDash;
+                delete APP.pageVersions.assessments;
+                delete APP.pageVersions.reports;
+                delete APP.pageVersions.logs;
+              }
+              if (APP.detailCache) delete APP.detailCache[assessmentId];
               renderNotifications();
               renderSidebarMenu();
-              loadResultsPage(RESULTS_UI.mode);
+              if (APP.currentPage === 'dashboard' && isDeptHead()) {
+                loadDeptHeadDashboard();
+              } else if (APP.currentPage === 'dashboard' && isSuperAdmin()) {
+                loadSuperAdminDashboard();
+              } else {
+                loadResultsPage(RESULTS_UI.mode);
+              }
             }).catch(function (err) { setLoading(false); showToast(err.message, 'error'); });
           }
         );
@@ -4418,7 +4725,7 @@
       /* ============================================================================
        * SUPER ADMIN: LAPORAN DAN REKAP + EXPORT EXCEL & PDF
        * ============================================================================ */
-      var REPORT_FILTERS = { year: '', month: '', period: '', areaId: '', auditorId: '', status: '' };
+      var REPORT_FILTERS = { year: '', month: '', period: '', department: '', areaId: '', auditorId: '', status: '' };
       function loadReportsPage() {
         var rptKey = 'reports:' + JSON.stringify(REPORT_FILTERS);
         var hasCached = !!(APP.pageData.reports && APP.pageData.reportsFilterKey === rptKey);
@@ -4453,7 +4760,7 @@
           '<div class="fancy-card-header">' +
           '<div class="fancy-card-title">' + UI_ICONS.barChart + '<span>Filter Laporan &amp; Ekspor Dokumen</span></div>' +
           '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
-          '<button type="button" class="pill-btn" style="background:rgba(255,255,255,0.16);color:#FFFFFF;border-color:rgba(255,255,255,0.35);" onclick="REPORT_FILTERS={year:\'\',month:\'\',period:\'\',areaId:\'\',auditorId:\'\',status:\'\'};loadReportsPage()">Reset Filter</button>' +
+          '<button type="button" class="pill-btn" style="background:rgba(255,255,255,0.16);color:#FFFFFF;border-color:rgba(255,255,255,0.35);" onclick="REPORT_FILTERS={year:\'\',month:\'\',period:\'\',department:\'\',areaId:\'\',auditorId:\'\',status:\'\'};loadReportsPage()">Reset Filter</button>' +
           '<button type="button" class="btn" style="background:linear-gradient(135deg,#059669,#16A34A);color:#FFFFFF;border-radius:10px;padding:7px 13px;font-weight:700;" onclick="triggerExportExcel()">' + UI_ICONS.fileDoc.replace('viewBox', 'width="14" height="14" viewBox') + ' Export Excel</button>' +
           '<button type="button" class="btn" style="background:linear-gradient(135deg,#DC2626,#EF4444);color:#FFFFFF;border-radius:10px;padding:7px 13px;font-weight:700;" onclick="triggerExportSummaryPdf()">' + UI_ICONS.fileDoc.replace('viewBox', 'width="14" height="14" viewBox') + ' Export PDF Rekap</button>' +
           '</div>' +
@@ -4469,6 +4776,9 @@
           '<div class="filter-item" style="min-width:0;"><label>Periode</label><select class="form-control" onchange="REPORT_FILTERS.period=this.value;loadReportsPage()">' +
           '<option value="">Semua Periode</option>' + (fo.periods || []).map(function (p) { return '<option value="' + esc(p) + '" ' + (REPORT_FILTERS.period === p ? 'selected' : '') + '>' + esc(p) + '</option>'; }).join('') +
           '</select></div>' +
+          ((fo.departments || []).length > 0 ? '<div class="filter-item" style="min-width:0;"><label>Departemen</label><select class="form-control" onchange="REPORT_FILTERS.department=this.value;loadReportsPage()">' +
+          '<option value="">Semua Departemen</option>' + (fo.departments || []).map(function (d) { return '<option value="' + esc(d) + '" ' + (REPORT_FILTERS.department === d ? 'selected' : '') + '>' + esc(d) + '</option>'; }).join('') +
+          '</select></div>' : '') +
           '<div class="filter-item" style="min-width:0;"><label>Area</label><select class="form-control" onchange="REPORT_FILTERS.areaId=this.value;loadReportsPage()">' +
           '<option value="">Semua Area</option>' + APP.areas.map(function (a) { return '<option value="' + esc(a.Area_ID) + '" ' + (REPORT_FILTERS.areaId === a.Area_ID ? 'selected' : '') + '>' + esc(a.Area_Name) + '</option>'; }).join('') +
           '</select></div>' +
@@ -4533,7 +4843,7 @@
       function triggerExportSummaryPdf() {
         if (!APP.pdfCache) APP.pdfCache = {};
         var k = (APP.pageData.reports && APP.pageData.reports.kpis) || {};
-        var sKey = 'S:' + JSON.stringify(REPORT_FILTERS) + ':' + (k.totalAudits || 0) + ':' + (k.completedAudits || 0) + ':' + (k.avgScore || 0) + ':' + (APP.settings.COMPANY_NAME || '') + ':' + (APP.settings.COMPANY_LOGO_URL || '').length;
+        var sKey = 'S:' + ((APP.user && APP.user.User_ID) || '') + ':' + JSON.stringify(REPORT_FILTERS) + ':' + (k.totalAudits || 0) + ':' + (k.completedAudits || 0) + ':' + (k.avgScore || 0) + ':' + (APP.settings.COMPANY_NAME || '') + ':' + (APP.settings.COMPANY_LOGO_URL || '').length;
         if (APP.pdfCache[sKey]) {
           var c = APP.pdfCache[sKey];
           downloadBase64File(c.fileName, c.mimeType, c.base64);
@@ -4908,7 +5218,8 @@
           '</label>' +
           '<div style="min-width:0;flex:1;">' +
           '<div style="font-weight:800;font-size:15.5px;color:#0F172A;">' + esc(u.Name) + '</div>' +
-          '<div style="font-size:12px;color:#64748B;">@' + esc(u.Username) + ' • ' + esc(u.Role) + '</div>' +
+          '<div style="font-size:12px;color:#64748B;">@' + esc(u.Username) + ' • ' + esc(u.Role) + (u.Job_Title ? ' • ' + esc(u.Job_Title) : '') + '</div>' +
+          (u.Department_Name ? '<div style="font-size:11.5px;color:#0F766E;font-weight:700;margin-top:2px;">Departemen: ' + esc(u.Department_Name) + '</div>' : '') +
           '<div style="margin-top:6px;">' +
           (isGdrive
             ? '<span class="status-pill-soft active" style="padding:3px 9px;font-size:11px;">Foto tersimpan di Authorized GDrive</span>'
@@ -4918,6 +5229,10 @@
           '<input type="file" id="pfAvatarFile" accept="image/*" style="display:none;" onchange="handleAvatarUpload(event)">' +
           '<input type="hidden" id="pfAvatar" value="' + esc(u.Avatar_URL || '') + '">' +
           '</div>' +
+          (isDeptHead() ? '<div style="margin-bottom:12px;padding:10px 12px;background:#F0FDFA;border:1px solid #99F6E4;border-radius:10px;font-size:12px;color:#115E59;">' +
+            '<b>Wilayah Tanggung Jawab (' + (APP.areas || []).length + ' Area):</b> ' +
+            ((APP.areas || []).length ? esc((APP.areas || []).map(function (ar) { return ar.Area_Name; }).join(', ')) : 'Belum ditetapkan oleh Super Admin Utama.') +
+            '<div style="font-size:11px;color:#0F766E;margin-top:3px;">Role, departemen, dan area tanggung jawab hanya dapat diubah oleh Super Admin Utama.</div></div>' : '') +
           '<div class="form-group"><label class="form-label">Nama Lengkap *</label><input id="pfName" class="form-control" value="' + esc(u.Name) + '"></div>' +
           '<div class="form-group"><label class="form-label">Email</label><input id="pfEmail" type="email" class="form-control" value="' + esc(u.Email || '') + '"></div>' +
           '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">' +

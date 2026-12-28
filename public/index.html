@@ -200,10 +200,13 @@
                 </svg>
                 <span id="notifBadge" class="notif-dot hidden">0</span>
               </button>
-              <div id="notifDropdown" class="dropdown-panel hidden">
-                <div class="dropdown-head">
-                  <span>Notifikasi</span>
-                  <span class="badge badge-gray" id="notifCountText">0</span>
+              <div id="notifDropdown" class="dropdown-panel hidden" style="width:340px;max-width:92vw;">
+                <div class="dropdown-head" style="gap:8px;">
+                  <div style="display:flex;align-items:center;gap:6px;">
+                    <span>Notifikasi</span>
+                    <span class="badge badge-gray" id="notifCountText">0</span>
+                  </div>
+                  <button type="button" id="markAllNotifBtn" class="notif-read-all-btn" onclick="markAllNotifsReadNow(event)">Tandai dibaca</button>
                 </div>
                 <div id="notifList" class="dropdown-list"></div>
               </div>

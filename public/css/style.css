@@ -3672,3 +3672,59 @@ body {
 .bg-sync-bar.active {
   opacity: 1;
 }
+
+/* ================= NOTIFICATIONS & VERIFICATION STATS (DEPT HEAD) ================= */
+.notif-read-all-btn {
+  background: #EFF6FF;
+  color: #1D4ED8;
+  border: 1px solid #BFDBFE;
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.notif-read-all-btn:hover {
+  background: #DBEAFE;
+}
+
+.notif-item-unread {
+  background: #F0F7FF !important;
+  border-left: 3px solid #2563EB !important;
+}
+
+.notif-item-read {
+  opacity: 0.78;
+}
+
+.notif-time-meta {
+  font-size: 10.5px;
+  color: #64748B;
+  margin-top: 3px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ver-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 16px;
+}
+
+@media (max-width: 1024px) {
+  .ver-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 520px) {
+  .ver-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 9px;
+  }
+}
